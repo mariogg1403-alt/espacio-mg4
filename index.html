@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Espacio MG - Topo Asistida</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap');
+        
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background: #020617; 
+            overflow: hidden; 
+            position: fixed; 
+            width: 100vw; 
+            height: 100vh; 
+        }
+
+        #map { 
+            position: absolute; 
+            inset: 0; 
+            z-index: 0; 
+        }
+
+        .glass { 
+            background: rgba(15, 23, 42, 0.85); 
+            backdrop-filter: blur(12px); 
+            -webkit-backdrop-filter: blur(12px); 
+            border: 1px solid rgba(255, 255, 255, 0.1); 
+        }
+
+        .ui-controls {
+            position: absolute;
+            right: 16px;
+            bottom: 140px; 
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            z-index: 50;
+        }
+
+        #toast { 
+            position: fixed; 
+            top: 20px; 
+            left: 50%; 
+            transform: translateX(-50%) translateY(-150px); 
+            z-index: 9999; 
+            transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275); 
+            max-width: 80%;
+            text-align: center;
+        }
+        #toast.show { transform: translateX(-50%) translateY(0); }
+
+        .safe-area-bottom {
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+
+        .dropdown-content {
+            display: none;
+            animation: fadeIn 0.2s ease-out;
+        }
+        .dropdown-content.active {
+            display: block;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="text-slate-100 select-none">
+
+    <div id="toast" class="glass px-6 py-3 rounded-full text-[10px] font-bold text-yellow-500 border border-yellow-500/50 shadow-2xl"></div>
+
+    <!-- Modal de error de seguridad -->
+    <div id="security-modal" class="fixed inset-0 z-[10000] hidden flex items-center justify-center p-6 bg-slate-950/80 backdrop-blur-sm">
+        <div class="glass p-8 rounded-[2.5rem] max-w-sm w-full border-red-500/30 text-center">
+            <div class="w-16 h-16 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-4 text-red-500">
+                <i data-lucide="shield-alert" class="w-8 h-8"></i>
+            </div>
+            <h2 class="text-lg font-black text-white uppercase italic mb-2">Error de Seguridad</h2>
+            <p class="text-[11px] text-slate-400 leading-relaxed mb-6">El navegador bloquea el GPS porque esta página no usa una conexión segura (HTTPS). Para que el botón funcione, debes subir el archivo a un servidor seguro.</p>
+            <button onclick="document.getElementById('security-modal').classList.add('hidden')" class="w-full py-4 bg-red-500 text-white font-black rounded-2xl text-[10px] uppercase">Entendido</button>
+        </div>
+    </div>
+
+    <div id="root" class="relative w-full h-full flex flex-col">
+        <div id="map"></div>
+        
+        <div id="ui-layer" class="relative z-10 w-full h-full pointer-events-none flex flex-col justify-between">
+            
+            <header class="p-4 pointer-events-auto">
+                <div class="max-w-md mx-auto relative">
+                    <div class="glass p-3 rounded-2xl flex items-center justify-between shadow-xl">
+                        <div class="flex items-center gap-3">
+                            <div class="bg-yellow-500 p-1.5 rounded-lg shadow-lg shadow-yellow-500/20"><i data-lucide="map-pin" class="w-4 h-4 text-slate-900"></i></div>
+                            <div>
+                                <h1 class="text-[10px] font-black uppercase tracking-tighter">Espacio <span class="text-yellow-500">MG</span></h1>
+                                <div id="step-indicator" class="flex gap-1 mt-1">
+                                    <div class="w-3 h-1 rounded-full bg-yellow-500"></div>
+                                    <div class="w-3 h-1 rounded-full bg-slate-700"></div>
+                                    <div class="w-3 h-1 rounded-full bg-slate-700"></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="toggleHelp()" class="p-2 text-yellow-500 bg-yellow-500/10 rounded-xl border border-yellow-500/20 active:scale-90 transition-transform">
+                                <i data-lucide="help-circle" class="w-5 h-5"></i>
+                            </button>
+                            <button onclick="toggleContact()" class="p-2 text-white bg-white/10 rounded-xl border border-white/10 active:scale-90 transition-transform">
+                                <i data-lucide="user" class="w-5 h-5"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="contact-menu" class="dropdown-content absolute right-0 mt-3 w-72 glass rounded-[2rem] shadow-2xl border border-white/10 p-6 z-[100]">
+                        <div class="flex items-center gap-3 mb-4">
+                            <div class="w-10 h-10 bg-yellow-500 rounded-full flex items-center justify-center text-slate-900 font-black text-xs shadow-lg">AM</div>
+                            <div>
+                                <h3 class="text-[11px] font-black text-white uppercase leading-none">Arq. Mario Gonzalez Guerra</h3>
+                                <p class="text-[8px] text-yellow-500 font-bold uppercase mt-1 italic tracking-widest">Director General</p>
+                            </div>
+                        </div>
+                        
+                        <div class="space-y-3">
+                            <a href="https://arqmariogg.wixsite.com/topografia-digital" target="_blank" class="flex items-center gap-3 p-2 bg-white/5 rounded-2xl border border-white/5 hover:bg-white/10 transition-colors">
+                                <div class="p-2 bg-blue-500/20 rounded-xl"><i data-lucide="globe" class="w-4 h-4 text-blue-400"></i></div>
+                                <div class="overflow-hidden">
+                                    <p class="text-[7px] text-slate-500 uppercase font-bold tracking-tighter">Portafolio Digital</p>
+                                    <p class="text-[10px] text-white font-bold truncate">Visitar Sitio Web</p>
+                                </div>
+                            </a>
+
+                            <a href="https://wa.me/524431302685" target="_blank" class="flex items-center gap-3 p-2 bg-white/5 rounded-2xl border border-white/5 hover:bg-white/10 transition-colors">
+                                <div class="p-2 bg-green-500/20 rounded-xl"><i data-lucide="message-circle" class="w-4 h-4 text-green-400"></i></div>
+                                <div>
+                                    <p class="text-[7px] text-slate-500 uppercase font-bold tracking-tighter">Línea Directa</p>
+                                    <p class="text-[10px] text-white font-bold">443 130 2685</p>
+                                </div>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </header>
+
+            <main id="main-content" class="flex-1 pointer-events-none relative flex flex-col items-center p-4 overflow-hidden">
+                <!-- Inyectado por JS -->
+            </main>
+
+            <div class="ui-controls pointer-events-auto">
+                <button id="btn-locate" onclick="locateUser()" class="glass p-4 rounded-2xl text-white shadow-2xl border border-white/10 active:bg-yellow-500 active:text-slate-900 transition-colors">
+                    <i data-lucide="compass" class="w-6 h-6"></i>
+                </button>
+                <button onclick="zoomIn()" class="glass p-4 rounded-2xl text-white shadow-2xl border border-white/10 active:bg-yellow-500 active:text-slate-900 transition-colors">
+                    <i data-lucide="plus" class="w-6 h-6"></i>
+                </button>
+            </div>
+
+            <footer id="footer-ui" class="p-4 pointer-events-auto safe-area-bottom">
+                <!-- Inyectado por JS -->
+            </footer>
+        </div>
+    </div>
+
+    <script>
+        let map, markers = [], polyline = null, userCircle = null;
+        let state = {
+            step: 0,
+            hi: 1.55,
+            baseZ: 100.00,
+            points: [],
+            code: 'TN',
+            showHelp: true
+        };
+
+        const STEPS_INFO = [
+            { title: "1. Configuración", desc: "Ingresa los valores base.", tip: "Mide la altura desde el clavo hasta el centro del lente." },
+            { title: "2. Estacionamiento", desc: "Marca el punto del trípode.", tip: "Usa el GPS para acercarte a tu zona de trabajo." },
+            { title: "3. Levantamiento", desc: "Captura los puntos.", tip: "Selecciona el código correcto antes de tocar el mapa." }
+        ];
+
+        function initMap() {
+            map = L.map('map', { zoomControl: false, attributionControl: false, tap: true })
+                   .setView([19.4326, -99.1332], 18);
+            
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { 
+                maxZoom: 22,
+                maxNativeZoom: 19 
+            }).addTo(map);
+
+            map.on('click', (e) => {
+                if (state.step === 1) setStation(e.latlng);
+                else if (state.step === 2) addPoint(e.latlng);
+            });
+        }
+
+        function toggleContact() { document.getElementById('contact-menu').classList.toggle('active'); }
+        function toggleHelp() { state.showHelp = !state.showHelp; render(); }
+
+        function locateUser() {
+            if (!navigator.geolocation) {
+                showToast("⛔ GPS no soportado.");
+                return;
+            }
+            
+            // Verificación de seguridad
+            if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+                document.getElementById('security-modal').classList.remove('hidden');
+                return;
+            }
+
+            showToast("🛰️ Sincronizando satélites...");
+            document.getElementById('btn-locate').classList.add('animate-pulse', 'bg-yellow-500');
+
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    document.getElementById('btn-locate').classList.remove('animate-pulse', 'bg-yellow-500');
+                    const { latitude, longitude, accuracy } = pos.coords;
+                    map.flyTo([latitude, longitude], 19);
+                    if (userCircle) map.removeLayer(userCircle);
+                    userCircle = L.circle([latitude, longitude], { radius: accuracy, color: '#eab308', weight: 1, fillOpacity: 0.1 }).addTo(map);
+                    showToast("✅ Ubicación fijada.");
+                },
+                (err) => {
+                    document.getElementById('btn-locate').classList.remove('animate-pulse', 'bg-yellow-500');
+                    showToast("❌ Error: Active el GPS.");
+                },
+                { enableHighAccuracy: true, timeout: 10000 }
+            );
+        }
+
+        function render() {
+            const main = document.getElementById('main-content');
+            const footer = document.getElementById('footer-ui');
+            const stepDots = document.getElementById('step-indicator').children;
+
+            Array.from(stepDots).forEach((dot, i) => {
+                dot.className = `w-3 h-1 rounded-full ${i <= state.step ? 'bg-yellow-500' : 'bg-slate-700'}`;
+            });
+
+            if (state.step === 0) {
+                main.innerHTML = `
+                    <div class="glass p-6 rounded-[2rem] w-full max-w-sm shadow-2xl pointer-events-auto">
+                        <h2 class="text-xs font-black text-yellow-500 uppercase mb-4 italic flex items-center gap-2"><i data-lucide="settings-2" class="w-3 h-3"></i> Configuración</h2>
+                        <div class="space-y-3 text-left">
+                            <div class="bg-white/5 p-3 rounded-xl border border-white/5">
+                                <label class="text-[7px] font-bold text-slate-500 uppercase block mb-1">Cota Base (Z)</label>
+                                <input type="number" value="${state.baseZ}" onchange="state.baseZ=this.value" class="bg-transparent text-lg font-bold text-white w-full outline-none">
+                            </div>
+                            <div class="bg-white/5 p-3 rounded-xl border border-white/5">
+                                <label class="text-[7px] font-bold text-slate-500 uppercase block mb-1">Altura Inst. (m)</label>
+                                <input type="number" value="${state.hi}" onchange="state.hi=this.value" class="bg-transparent text-lg font-bold text-white w-full outline-none">
+                            </div>
+                            <button onclick="state.step=1; render();" class="w-full py-4 bg-yellow-500 text-slate-900 font-black rounded-2xl text-[10px] uppercase italic">Comenzar</button>
+                        </div>
+                    </div>
+                `;
+            } else if (state.step === 1) {
+                main.innerHTML = `<div class="mt-auto mb-10 pointer-events-none text-center"><div class="bg-yellow-500/20 border border-yellow-500 text-yellow-500 px-6 py-3 rounded-full text-[10px] font-black uppercase animate-pulse inline-block">Toca el mapa para fijar la Estación</div></div>`;
+            } else { main.innerHTML = ''; }
+
+            if (state.step === 2) {
+                footer.innerHTML = `
+                    <div class="max-w-md mx-auto glass p-4 rounded-[2rem] border-yellow-500/30 flex items-center gap-3 shadow-2xl">
+                        <div class="flex-1">
+                            <select onchange="state.code=this.value" class="w-full bg-slate-900/80 border border-white/10 text-white text-[10px] font-bold p-3 rounded-xl outline-none">
+                                <option value="TN">Terreno Natural</option><option value="LIN">Lindero</option><option value="POSTE">Poste</option><option value="ARB">Árbol</option>
+                            </select>
+                        </div>
+                        <div class="text-center px-2">
+                            <p class="text-xl font-black text-white leading-none">${state.points.length}</p>
+                            <p class="text-[7px] text-yellow-500 font-bold uppercase italic leading-none mt-1">Puntos</p>
+                        </div>
+                        <button onclick="exportCSV()" class="bg-yellow-500 p-3.5 rounded-2xl text-slate-900 shadow-lg active:scale-90 transition-transform"><i data-lucide="download" class="w-5 h-5"></i></button>
+                    </div>
+                `;
+            } else {
+                footer.innerHTML = `<div class="text-center py-2"><p class="text-[8px] font-bold text-slate-500 uppercase tracking-widest italic opacity-50">Ingeniería Topográfica • Espacio MG</p></div>`;
+            }
+
+            if (state.showHelp) {
+                const helpDiv = document.createElement('div');
+                helpDiv.className = "w-full max-w-sm mx-auto mt-4 pointer-events-auto animate-in slide-in-from-top duration-300";
+                helpDiv.innerHTML = `
+                    <div class="bg-blue-600 rounded-3xl p-4 shadow-2xl border border-blue-400/30 relative text-left">
+                        <button onclick="toggleHelp()" class="absolute top-2 right-2 p-2 text-blue-200"><i data-lucide="x" class="w-4 h-4"></i></button>
+                        <div class="flex gap-3">
+                            <div class="bg-blue-500 p-2.5 rounded-xl h-fit shadow-lg"><i data-lucide="graduation-cap" class="w-5 h-5 text-white"></i></div>
+                            <div>
+                                <h3 class="text-[9px] font-black uppercase text-blue-100 italic">${STEPS_INFO[state.step].title}</h3>
+                                <p class="text-[11px] text-white font-medium mt-0.5 leading-tight">${STEPS_INFO[state.step].desc}</p>
+                                <p class="mt-2 text-[9px] text-blue-100 bg-blue-700/50 p-2 rounded-lg italic">Tip: ${STEPS_INFO[state.step].tip}</p>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                main.prepend(helpDiv);
+            }
+            lucide.createIcons();
+        }
+
+        function setStation(ll) { state.station = ll; state.step = 2; showToast("Estación fijada."); render(); updateMapGraphics(); }
+        function addPoint(ll) {
+            const z = (parseFloat(state.baseZ) + parseFloat(state.hi) - (Math.random() * 0.2)).toFixed(3);
+            state.points.push({ id: state.points.length + 1, lat: ll.lat, lng: ll.lng, z, code: state.code });
+            updateMapGraphics(); render();
+        }
+
+        function updateMapGraphics() {
+            markers.forEach(m => map.removeLayer(m));
+            markers = [];
+            if (polyline) map.removeLayer(polyline);
+            if (state.station) {
+                const icon = L.divIcon({ html: '<div class="w-6 h-6 bg-yellow-500 border-2 border-slate-900 shadow-xl" style="clip-path:polygon(50% 0%, 0% 100%, 100% 100%)"></div>', iconSize:[24,24], iconAnchor:[12,12] });
+                markers.push(L.marker([state.station.lat, state.station.lng], { icon }).addTo(map));
+            }
+            state.points.forEach(p => {
+                const icon = L.divIcon({ html: '<div class="w-2.5 h-2.5 bg-blue-500 border border-white rounded-full shadow-lg"></div>', iconSize:[10,10], iconAnchor:[5,5] });
+                markers.push(L.marker([p.lat, p.lng], { icon }).addTo(map));
+            });
+            if (state.points.length > 1) {
+                polyline = L.polyline(state.points.map(p => [p.lat, p.lng]), { color: '#fbbf24', weight: 2, dashArray: '5,10', opacity: 0.5 }).addTo(map);
+            }
+        }
+
+        function zoomIn() { if(map) map.setZoom(map.getZoom() + 1); }
+        function showToast(m) { const t = document.getElementById('toast'); t.innerText = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 5000); }
+        function exportCSV() {
+            if (state.points.length === 0) return showToast("No hay puntos.");
+            const csv = "Punto,Lat,Lng,Z,Cod\n" + state.points.map(p => `${p.id},${p.lat},${p.lng},${p.z},${p.code}`).join("\n");
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a'); a.href = url; a.download = "Levantamiento.csv"; a.click();
+        }
+
+        window.onload = () => { initMap(); render(); };
+    </script>
+</body>
+</html>
